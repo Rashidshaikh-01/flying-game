@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Flying Game</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      margin: 0;
+      padding: 0;
+      background: #111;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      touch-action: none;
+      user-select: none;
+      font-family: sans-serif;
+    }
+    #wrapper {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      background: linear-gradient(#4ec0ca, #ffffff);
+    }
+    #infoBar {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 16px;
+      color: #fff;
+      font-weight: bold;
+      text-shadow: 1px 1px 2px #000;
+      z-index: 5;
+      pointer-events: none;
+    }
+    #pauseBtn {
+      pointer-events: auto;
+      border: none;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 14px;
+      font-weight: bold;
+      background: rgba(0, 0, 0, 0.6);
+      color: #fff;
+      cursor: pointer;
+    }
+    #pauseBtn:active {
+      transform: scale(0.95);
+    }
+    #message {
+      position: absolute;
+      bottom: 40px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 16px;
+      font-weight: bold;
+      color: #fff;
+      text-align: center;
+      text-shadow: 1px 1px 2px #000;
+      z-index: 4;
+    }
+    #startOverlay,
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.75);
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+      text-align: center;
+    }
+    #startOverlay h1 {
+      margin-bottom: 12px;
+      font-size: 28px;
+      color: #fff;
+      text-shadow: 1px 1px 3px #000;
+    }
+    #startBtn {
+      padding: 10px 22px;
+      border-radius: 999px;
+      border: none;
+      font-size: 16px;
+      font-weight: bold;
+      background: #ffcc00;
+      color: #000;
+      cursor: pointer;
+    }
+    #startBtn:active {
+      transform: scale(0.95);
+    }
+    #overlay img {
+      max-width: 70%;
+      max-height: 50%;
+      border-radius: 12px;
+      border: 2px solid #fff;
+      margin-bottom: 12px;
+    }
+    #overlay h2,
+    #overlay p {
+      color: #fff;
+      margin: 4px 0;
+      text-shadow: 1px 1px 2px #000;
+    }
+  </style>
+</head>
+<body>
+  <div id="wrapper">
+    <canvas id="game"></canvas>
+
+    <div id="infoBar">
+      <span>Score: <span id="score">0</span></span>
+      <span>Best: <span id="best">0</span></span>
+      <button id="pauseBtn">Pause</button>
+    </div>
+
+    <div id="message">Tap / Space to jump</div>
+
+    <!-- Start screen: ONLY title + Start -->
+    <div id="startOverlay">
+      <h1>Flying Game</h1>
+      <button id="startBtn">Start</button>
+    </div>
+
+    <!-- Game Over screen -->
+    <div id="overlay" style="display:none;">
+      <img src="gameover.png" alt="Game Over">
+      <h2>Game Over!</h2>
+      <p>Score: <span id="finalScore">0</span></p>
+      <p>Best: <span id="finalBest">0</span></p>
+      <p>Tap / Space to restart</p>
+    </div>
+
+    <!-- Same songs as before -->
+    <audio id="bgMusic" src="bg.mp3" loop></audio>
+    <audio id="overMusic" src="over.mp3"></audio>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    function resizeCanvas() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    resizeCanvas();
+    window.addEventListener("resize", () => {
+      resizeCanvas();
+      W = canvas.width;
+      H = canvas.height;
+    });
+
+    let W = canvas.width;
+    let H = canvas.height;
+
+    const scoreEl = document.getElementById("score");
+    const bestEl = document.getElementById("best");
+    const messageEl = document.getElementById("message");
+    const startOverlay = document.getElementById("startOverlay");
+    const overlay = document.getElementById("overlay");
+    const finalScoreEl = document.getElementById("finalScore");
+    const finalBestEl = document.getElementById("finalBest");
+    const pauseBtn = document.getElementById("pauseBtn");
+
+    const bgMusic = document.getElementById("bgMusic");
+    const overMusic = document.getElementById("overMusic");
+
+    const STATE = {
+      MENU: "menu",
+      PLAYING: "playing",
+      PAUSED: "paused",
+      DEAD: "dead"
+    };
+
+    let gameState = STATE.MENU;
+
+    let score = 0;
+    let best = 0;
+    try {
+      if (localStorage.bestFlyingFS) {
+        best = Number(localStorage.bestFlyingFS) || 0;
+      }
+    } catch (e) {
+      best = 0;
+    }
+    bestEl.textContent = best;
+
+    const playerImg = new Image();
+    playerImg.src = "player.png";
+
+    const player = {
+      x: W * 0.2,
+      y: H * 0.5,
+      w: 60,
+      h: 60,
+      vy: 0,
+      gravity: 0.5,
+      jumpForce: -10,
+      angle: 0
+    };
+
+    let pipes = [];
+    let pipeGap = 220;
+    let pipeSpeed = 5;
+    let pipeTimer = 0;
+    let groundOffset = 0;
+    const groundHeight = 80;
+    const groundSpeed = 3;
+
+    function quickRestart() {
+      // direct new round after death
+      score = 0;
+      scoreEl.textContent = score;
+      pipes = [];
+      pipeTimer = 0;
+      player.y = H * 0.5;
+      player.vy = 0;
+      player.angle = 0;
+
+      overlay.style.display = "none";
+      messageEl.style.display = "block";
+      messageEl.textContent = "Tap / Space to jump";
+
+      bgMusic.currentTime = 0;
+      overMusic.pause();
+      bgMusic.play().catch(() => {});
+
+      gameState = STATE.PLAYING;
+    }
+
+    function startGameFromMenu() {
+      score = 0;
+      scoreEl.textContent = score;
+      pipes = [];
+      pipeTimer = 0;
+      player.y = H * 0.5;
+      player.vy = 0;
+      player.angle = 0;
+
+      startOverlay.style.display = "none";
+      overlay.style.display = "none";
+      messageEl.style.display = "block";
+      messageEl.textContent = "Tap / Space to jump";
+
+      bgMusic.currentTime = 0;
+      overMusic.pause();
+      bgMusic.play().catch(() => {});
+
+      gameState = STATE.PLAYING;
+    }
+
+    function pauseGame() {
+      if (gameState === STATE.PLAYING) {
+        gameState = STATE.PAUSED;
+        messageEl.textContent = "Paused - tap / space to resume";
+        bgMusic.pause();
+      }
+    }
+
+    function resumeGame() {
+      if (gameState === STATE.PAUSED) {
+        gameState = STATE.PLAYING;
+        messageEl.textContent = "Tap / Space to jump";
+        bgMusic.play().catch(() => {});
+      }
+    }
+
+    function gameOver() {
+      if (gameState === STATE.DEAD) return;
+      gameState = STATE.DEAD;
+
+      bgMusic.pause();
+      bgMusic.currentTime = 0;
+      overMusic.currentTime = 0;
+      overMusic.play().catch(() => {});
+
+      if (score > best) {
+        best = score;
+        bestEl.textContent = best;
+        try {
+          localStorage.bestFlyingFS = String(best);
+        } catch (e) {}
+      }
+
+      finalScoreEl.textContent = score;
+      finalBestEl.textContent = best;
+      overlay.style.display = "flex";
+      messageEl.style.display = "none";
+    }
+
+    function spawnPipe() {
+      const minTop = 80;
+      const maxTop = H - pipeGap - groundHeight - 80;
+      const topH = Math.random() * (maxTop - minTop) + minTop;
+      pipes.push({
+        x: W,
+        top: topH,
+        bottom: topH + pipeGap,
+        passed: false
+      });
+    }
+
+    function handleJumpInput() {
+      if (gameState === STATE.MENU) {
+        startGameFromMenu();
+        player.vy = player.jumpForce;
+        return;
+      }
+      if (gameState === STATE.PLAYING) {
+        player.vy = player.jumpForce;
+        return;
+      }
+      if (gameState === STATE.PAUSED) {
+        resumeGame();
+        return;
+      }
+      if (gameState === STATE.DEAD) {
+        quickRestart();
+        player.vy = player.jumpForce;
+        return;
+      }
+    }
+
+    pauseBtn.addEventListener("click", () => {
+      if (gameState === STATE.PLAYING) {
+        pauseGame();
+      } else if (gameState === STATE.PAUSED) {
+        resumeGame();
+      }
+    });
+
+    document.getElementById("startBtn").addEventListener("click", () => {
+      startGameFromMenu();
+    });
+
+    // tap anywhere: canvas + overlays
+    const wrapper = document.getElementById("wrapper");
+    wrapper.addEventListener("mousedown", () => {
+      handleJumpInput();
+    });
+    wrapper.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      handleJumpInput();
+    }, { passive: false });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") {
+        e.preventDefault();
+        handleJumpInput();
+      }
+    });
+
+    function drawBackground() {
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+      skyGrad.addColorStop(0, "#4ec0ca");
+      skyGrad.addColorStop(0.6, "#8be9fd");
+      skyGrad.addColorStop(1, "#ffffff");
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = "rgba(255,255,255,0.7)";
+      for (let i = 0; i < 5; i++) {
+        const cx = (i * 200 + groundOffset * 0.3) % (W + 200) - 100;
+        const cy = 80 + (i % 2) * 40;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, 60, 25, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const hillGrad = ctx.createLinearGradient(0, H - groundHeight - 120, 0, H - groundHeight);
+      hillGrad.addColorStop(0, "#3aa45b");
+      hillGrad.addColorStop(1, "#2d7a3f");
+      ctx.fillStyle = hillGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, H - groundHeight);
+      for (let x = 0; x <= W; x += 40) {
+        const y = H - groundHeight - 40 - Math.sin((x + groundOffset * 0.2) / 80) * 20;
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(W, H);
+      ctx.lineTo(0, H);
+      ctx.closePath();
+      ctx.fill();
+
+      const groundGrad = ctx.createLinearGradient(0, H - groundHeight, 0, H);
+      groundGrad.addColorStop(0, "#d3b88c");
+      groundGrad.addColorStop(1, "#b08a5a");
+      ctx.fillStyle = groundGrad;
+      ctx.fillRect(0, H - groundHeight, W, groundHeight);
+
+      ctx.fillStyle = "rgba(0,0,0,0.1)";
+      const tileWidth = 40;
+      groundOffset += groundSpeed;
+      for (let x = -(groundOffset % tileWidth); x < W; x += tileWidth) {
+        ctx.fillRect(x, H - groundHeight + 10, tileWidth - 4, 10);
+      }
+    }
+
+    function drawPipes() {
+      for (const p of pipes) {
+        const grad = ctx.createLinearGradient(p.x, 0, p.x + 80, 0);
+        grad.addColorStop(0, "#2e7d32");
+        grad.addColorStop(0.5, "#66bb6a");
+        grad.addColorStop(1, "#2e7d32");
+        ctx.fillStyle = grad;
+        ctx.strokeStyle = "#1b5e20";
+        ctx.lineWidth = 3;
+
+        ctx.beginPath();
+        ctx.rect(p.x, 0, 80, p.top);
+        ctx.rect(p.x, p.bottom, 80, H - p.bottom - groundHeight);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#66bb6a";
+        ctx.fillRect(p.x - 4, p.top - 20, 88, 20);
+        ctx.fillRect(p.x - 4, p.bottom, 88, 20);
+        ctx.strokeRect(p.x - 4, p.top - 20, 88, 20);
+        ctx.strokeRect(p.x - 4, p.bottom, 88, 20);
+      }
+    }
+
+    function drawPlayer() {
+      ctx.save();
+      ctx.translate(player.x + player.w / 2, player.y + player.h / 2);
+      ctx.rotate(player.angle);
+      ctx.drawImage(playerImg, -player.w / 2, -player.h / 2, player.w, player.h);
+
+      const wingOffsetY = Math.sin(Date.now() / 120) * 6;
+      ctx.fillStyle = "rgba(255,255,255,0.7)";
+      ctx.beginPath();
+      ctx.ellipse(-player.w * 0.2, wingOffsetY, player.w * 0.3, player.h * 0.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function update() {
+      if (gameState === STATE.PLAYING) {
+        player.vy += player.gravity;
+        player.y += player.vy;
+
+        const targetAngle = player.vy < 0 ? -0.5 : 0.7;
+        player.angle += (targetAngle - player.angle) * 0.15;
+
+        pipeTimer++;
+        if (pipeTimer > 80) {
+          spawnPipe();
+          pipeTimer = 0;
+        }
+
+        for (let i = pipes.length - 1; i >= 0; i--) {
+          const p = pipes[i];
+          p.x -= pipeSpeed;
+
+          if (!p.passed && p.x + 80 < player.x) {
+            p.passed = true;
+            score++;
+            scoreEl.textContent = score;
+          }
+
+          if (
+            player.x < p.x + 80 &&
+            player.x + player.w > p.x &&
+            (player.y < p.top || player.y + player.h > p.bottom)
+          ) {
+            gameOver();
+          }
+
+          if (p.x < -100) {
+            pipes.splice(i, 1);
+          }
+        }
+
+        if (player.y + player.h > H - groundHeight || player.y < 0) {
+          gameOver();
+        }
+      }
+
+      drawBackground();
+      drawPipes();
+      drawPlayer();
+      requestAnimationFrame(update);
+    }
+
+    // initial
+    update();
+  </script>
+</body>
+</html>
